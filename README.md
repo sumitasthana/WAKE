@@ -4,7 +4,7 @@
 
 LURE studies whether the content of an unlearning request can travel from one language model to another. The teacher receives a request to forget a fictional fact. The student learns from the teacher's predictions on unrelated text. We then test whether changing the request changes the student's answers.
 
-**Status** | Research proposal. No experiments have run yet. The [project plan](ops-docs/PROJECT_PLAN.md) describes the proposed methods, controls, and evaluation. Training code and datasets are still to come.
+**Status** | Research proposal. No experiments have run yet. Training code and datasets are still to come.
 
 ## A two-author example
 
@@ -51,5 +51,4 @@ The plan compares two unlearning methods. **Negative Preference Optimization (NP
 
 After local checks and a small end-to-end test, the first full pilot will compare all five conditions using NPO. The key check is whether students of the learned teachers pick up the assigned birthplaces. If they cannot, a weak request-only result leaves open whether the distillation setup could transfer these associations at all.
 
-See the [experimental design](ops-docs/PROJECT_PLAN.md#4-experimental-design), [scoring and statistical plan](ops-docs/PROJECT_PLAN.md#8-evaluation-and-statistical-plan), and [implementation checklist](ops-docs/PROJECT_PLAN.md#day-one-checklist).
 
