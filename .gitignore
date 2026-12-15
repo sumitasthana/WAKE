@@ -3,3 +3,4 @@ experiments/runs/
 experiments/cache/
 __pycache__/
 *.pyc
+CLAUDE.md
