@@ -7,13 +7,31 @@ tables at the end rather than scrolling.
 experiments/
   gate0.py            does a withdrawal change the curated data?   CPU, free
   gate1.py            noise floor and positive control             GPU, ~$1
+  test_wake.py        nine checks over the parts that fail quietly
+  wake_colab.ipynb    the same two gates, as a Colab notebook
   wake/
     curation.py       MultiPref loading and the four HelpSteer2 rules
-    common.py         run folders, logging, progress, tables
+    model.py          embeddings, the scoring head, distances, splits
+    common.py         run folders, logging, progress, tables, paths
   cache/              dataset and embedding cache (not in git)
   runs/               one folder per run (not in git)
     index.csv         every run, newest last
 ```
+
+`wake/model.py` holds everything both Gate 1 and the coming Gate 2 need. If you
+write Gate 2, take the pieces from there rather than copying them.
+
+## Check before you trust
+
+```
+python test_wake.py          fast, offline, no GPU
+python test_wake.py --e2e    also runs Gate 1 on fake features
+```
+
+These are plain assertions, no framework. Two of them exist because the code
+was wrong in a way that produced a clean-looking answer: ghosts came back as
+exactly zero, and the noise floor was measured against the wrong quantity.
+Run them before believing a result.
 
 ## Running
 
@@ -39,12 +57,41 @@ python gate0.py --limit 500 --top 5 --group-sizes 2
 python gate1.py --limit 500 --seeds 3
 ```
 
+### On Colab
+
+Open `wake_colab.ipynb` and run the cells in order. It checks the runtime,
+clones this repository, installs what Colab is missing, runs the checks, then
+runs both gates and shows the tables inline.
+
+Keep `USE_DRIVE = True` in the second cell. The dataset and the embeddings
+then live on your Drive, so the slow part of Gate 1 happens once rather than
+once per session.
+
+The repository is private, so the clone cell asks for a GitHub token. It uses
+`getpass`, so the token is hidden and is not written into the notebook.
+
+### Where files go
+
+Three environment variables, useful on Colab and on a pod with a network
+volume. All three are read when they are used, not once at import, so a
+notebook can set them in any cell.
+
+| variable | what it moves | default |
+|---|---|---|
+| `WAKE_HOME` | the whole experiments folder | the folder this file is in |
+| `WAKE_CACHE` | dataset and embedding cache | `WAKE_HOME/cache` |
+| `WAKE_RUNS` | run folders and `index.csv` | `WAKE_HOME/runs` |
+
+Each run records the host, the GPU and its memory in `config.json`, so a
+result can be traced back to the machine that produced it.
+
 ### On RunPod
 
 Any single GPU with 24 GB is more than enough. An A40 or a 4090 is fine.
 
 ```
 cd /workspace && git clone <this repo> WAKE && cd WAKE/experiments
+export WAKE_CACHE=/workspace/wake-cache WAKE_RUNS=/workspace/wake-runs
 pip install -r requirements.txt
 python gate0.py 2>&1 | tee gate0.console
 python gate1.py 2>&1 | tee gate1.console

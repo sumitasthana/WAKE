@@ -28,15 +28,52 @@ except ImportError:  # tqdm is in requirements, but do not die without it
     def tqdm(it, **kw):
         return it
 
-ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-RUNS = os.path.join(ROOT, "runs")
-CACHE = os.path.join(ROOT, "cache")
+# Where things live. The environment variables matter on Colab, where you
+# usually want the cache and the runs on Drive so they survive the session:
+#
+#   os.environ["WAKE_CACHE"] = "/content/drive/MyDrive/wake/cache"
+#   os.environ["WAKE_RUNS"]  = "/content/drive/MyDrive/wake/runs"
+#
+# On a RunPod pod, point them at the network volume for the same reason.
+# These are read every time, not once at import, so a notebook can set the
+# environment variables in any cell without worrying about import order.
+_HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+
+
+def root():
+    return os.environ.get("WAKE_HOME") or _HERE
+
+
+def runs_dir():
+    return os.environ.get("WAKE_RUNS") or os.path.join(root(), "runs")
+
+
+def cache_dir():
+    return os.environ.get("WAKE_CACHE") or os.path.join(root(), "cache")
+
+
+def machine():
+    """What we are running on. Recorded so a result can be traced to a box."""
+    info = {"host": platform.node(), "device": "cpu", "gpu": None, "vram_gb": None}
+    try:
+        import torch
+
+        if torch.cuda.is_available():
+            i = torch.cuda.current_device()
+            info["device"] = "cuda"
+            info["gpu"] = torch.cuda.get_device_name(i)
+            info["vram_gb"] = round(
+                torch.cuda.get_device_properties(i).total_memory / 1e9, 1
+            )
+    except Exception:  # torch is optional: Gate 0 does not need it
+        pass
+    return info
 
 
 def _git_sha():
     try:
         return subprocess.check_output(
-            ["git", "rev-parse", "--short", "HEAD"], cwd=ROOT, stderr=subprocess.DEVNULL
+            ["git", "rev-parse", "--short", "HEAD"], cwd=root(), stderr=subprocess.DEVNULL
         ).decode().strip()
     except Exception:
         return "unknown"
@@ -48,9 +85,11 @@ class Run:
     def __init__(self, name, config=None):
         stamp = datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S")
         self.name = name
-        self.dir = os.path.join(RUNS, f"{stamp}_{name}")
+        runs = runs_dir()
+        self.dir = os.path.join(runs, f"{stamp}_{name}")
         os.makedirs(self.dir, exist_ok=True)
-        os.makedirs(CACHE, exist_ok=True)
+        os.makedirs(cache_dir(), exist_ok=True)
+        self.runs = runs
         self.started = time.time()
         self.tables = []
 
@@ -70,11 +109,16 @@ class Run:
                 "git_sha": _git_sha(),
                 "python": sys.version.split()[0],
                 "platform": platform.platform(),
+                "machine": machine(),
+                "runs_dir": runs,
+                "cache_dir": cache_dir(),
             }
         )
         self.save_json("config.json", self.config)
         self.log.info("config %s", json.dumps(self.config, default=str))
-        print(f"\n  WAKE {name}   {self.dir}\n")
+        m = self.config["machine"]
+        where = m["gpu"] or m["device"]
+        print(f"\n  WAKE {name}   {where}   {self.dir}\n")
 
     def path(self, filename):
         return os.path.join(self.dir, filename)
@@ -133,8 +177,8 @@ class Run:
         print(f"  elapsed: {elapsed/60:.1f} min")
         print(f"  results: {self.path('results.md')}\n")
 
-        os.makedirs(RUNS, exist_ok=True)
-        index = os.path.join(RUNS, "index.csv")
+        os.makedirs(self.runs, exist_ok=True)
+        index = os.path.join(self.runs, "index.csv")
         new = not os.path.exists(index)
         with open(index, "a", encoding="utf-8", newline="") as fh:
             if new:

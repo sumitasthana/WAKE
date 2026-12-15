@@ -26,7 +26,7 @@ import argparse
 import random
 
 from wake import curation as cu
-from wake.common import CACHE, Run
+from wake.common import Run, cache_dir
 
 
 def baseline_stats(comparisons, drop_fraction):
@@ -80,7 +80,7 @@ def compare(baseline, comparisons, withdrawers):
     }
 
 
-def main():
+def main(argv=None):
     ap = argparse.ArgumentParser()
     ap.add_argument("--limit", type=int, default=None, help="smoke test on N comparisons")
     ap.add_argument("--top", type=int, default=0, help="top N evaluators by volume (0 = all)")
@@ -88,12 +88,12 @@ def main():
     ap.add_argument("--group-sizes", type=int, nargs="*", default=[2, 5, 10, 20])
     ap.add_argument("--group-draws", type=int, default=10)
     ap.add_argument("--seed", type=int, default=0)
-    a = ap.parse_args()
+    a = ap.parse_args(argv)
 
     run = Run("gate0", vars(a))
     rng = random.Random(a.seed)
 
-    comparisons = cu.load(CACHE, limit=a.limit)
+    comparisons = cu.load(cache_dir(), limit=a.limit)
     volume = cu.evaluator_volume(comparisons)
     run.log.info("loaded %d comparisons, %d evaluators", len(comparisons), len(volume))
 
