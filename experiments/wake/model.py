@@ -51,8 +51,11 @@ def embed(run, comparisons, model_name, batch_size, max_len, cache_dir):
 
     os.makedirs(cache_dir, exist_ok=True)
     slug = model_name.replace("/", "_")
+    # Bumped when the way features are computed changes, so a stale file is
+    # never reused. v2: pooling moved to float32 after an overflow produced
+    # infinities in v1.
     key = hashlib.sha1(
-        ("|".join(c["comparison_id"] for c in comparisons) + f"{max_len}").encode()
+        ("|".join(c["comparison_id"] for c in comparisons) + f"{max_len}|v2").encode()
     ).hexdigest()[:10]
     path = os.path.join(cache_dir, f"emb_{slug}_{key}.npz")
 
@@ -68,7 +71,11 @@ def embed(run, comparisons, model_name, batch_size, max_len, cache_dir):
     if os.path.exists(path):
         z = np.load(path, allow_pickle=True)
         run.log.info("embeddings loaded from cache %s", path)
-        return list(z["ids"]), z["a"].astype(np.float32), z["b"].astype(np.float32)
+        a = z["a"].astype(np.float32)
+        b = z["b"].astype(np.float32)
+        _check_finite(a, f"cached features in {path}")
+        _check_finite(b, f"cached features in {path}")
+        return list(z["ids"]), a, b
 
     device = device_name()
     dtype = torch.float16 if device == "cuda" else torch.float32
@@ -93,11 +100,19 @@ def embed(run, comparisons, model_name, batch_size, max_len, cache_dir):
         with torch.no_grad():
             h = model(**batch).last_hidden_state
         # Mean pool over real tokens only, ignoring padding.
+        #
+        # Pool in float32 even when the model runs in float16. Qwen keeps a
+        # few dimensions with very large values, and adding 512 of those in
+        # float16 passes 65504 and becomes inf. Six rows out of 10,461 did
+        # that on 15 December 2026, which turned every later number into nan
+        # while still printing a plausible looking accuracy.
+        h = h.float()
         m = batch["attention_mask"].unsqueeze(-1).to(h.dtype)
         pooled = (h * m).sum(1) / m.sum(1).clamp(min=1)
-        vecs.append(pooled.float().cpu().numpy())
+        vecs.append(pooled.cpu().numpy())
 
     v = np.concatenate(vecs, 0)
+    _check_finite(v, "freshly embedded features")
     a, b = v[0::2], v[1::2]
     tmp = path + ".part"
     # Write through a file object. Given a name, numpy would append ".npz"
@@ -113,6 +128,23 @@ def embed(run, comparisons, model_name, batch_size, max_len, cache_dir):
     if device == "cuda":
         torch.cuda.empty_cache()
     return ids, a, b
+
+
+def _check_finite(v, what):
+    """Stop on inf or nan rather than letting it spread.
+
+    One infinite value makes a whole column nan after centring, every margin
+    nan, and every comparison between seeds count as a flip. The run then
+    reports a flip rate of exactly 1.0 and an accuracy that is only the share
+    of the commoner label. It looks like a result. It is not one.
+    """
+    bad = ~np.isfinite(v)
+    if bad.any():
+        rows = sorted(set(np.where(bad)[0].tolist()))[:5]
+        cols = sorted(set(np.where(bad)[1].tolist()))[:5]
+        raise ValueError(
+            f"{int(bad.sum())} values in {what} are inf or nan "
+            f"(rows {rows}, columns {cols}). Delete the cache and re-embed.")
 
 
 def standardise(a, b):

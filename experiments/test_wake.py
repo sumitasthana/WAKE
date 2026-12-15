@@ -247,6 +247,27 @@ def test_feature_cache_is_written_at_the_name_it_was_given():
     assert np.load(path)["a"].shape == (3,)
 
 
+def test_infinite_features_stop_the_run():
+    """One inf turned every Gate 1 number into nan and still printed 0.72."""
+    good = np.ones((4, 3), dtype=np.float32)
+    M._check_finite(good, "fine")  # must not raise
+
+    bad = good.copy()
+    bad[2, 1] = np.inf
+    try:
+        M._check_finite(bad, "test features")
+        raise AssertionError("an infinite value was accepted")
+    except ValueError as e:
+        assert "inf or nan" in str(e)
+
+    # This is what used to happen next, and why it has to stop earlier:
+    # centring a column that holds an inf makes the whole column nan, every
+    # margin nan, and every seed comparison count as a flip.
+    centred, _ = M.standardise(bad, bad)
+    assert np.isnan(centred[:, 1]).all()
+    assert np.sign(np.nan) != np.sign(np.nan)
+
+
 def e2e():
     """Run Gate 1 end to end with fake features, so no encoder is needed.
 

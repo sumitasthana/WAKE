@@ -213,6 +213,29 @@ measured against something rather than against zero.
 
 Gate 1 passes if the planted effect shows up at 3x the noise floor or more.
 
+## What the first real run showed
+
+**Gate 0 passes on the full dataset.** 186 of 227 contributors leave ghosts
+behind, and the largest single withdrawal changes 14.8% of the training set.
+The top contributor leaves 100 ghost annotations. Group withdrawals of five
+average 133 ghosts and 14.6% of the set. That is the headline evidence, not a
+feasibility check.
+
+Calibration came in at 31.5% of annotations excluded against HelpSteer2's
+reported ~50%, and 2.6% of samples dropped against their ~10%. Lower on both,
+consistent with MultiPref agreeing more and with our replay recruiting one
+spare where HelpSteer2 recruits two.
+
+**Gate 1's first real run was void, not a failure.** Six feature rows out of
+10,461 held an infinity, because the mean pooling summed float16 values past
+65504 in one dimension Qwen keeps very large. Centring then made that whole
+column nan, every margin nan, and every seed comparison count as a flip. The
+run printed a flip rate of exactly 1.0 and an accuracy of 0.72, which was only
+the share of the commoner label. It looked like a clean failure.
+
+Pooling now runs in float32 and the features are checked before use, so this
+stops the run instead of producing a number. Gate 1 has to be run again.
+
 ## What the smoke tests showed
 
 Neither gate has been run for real. Both were exercised on slices of the data
