@@ -9,7 +9,9 @@ The offline checks need no network and no GPU. The end-to-end check needs the
 MultiPref file, which it will download once and cache.
 """
 
+import os
 import sys
+import tempfile
 
 import numpy as np
 import torch
@@ -135,6 +137,82 @@ def test_split_does_not_leak_prompts():
     by_id = {c["comparison_id"]: c["prompt_id"] for c in rows}
     assert train and test
     assert not ({by_id[c] for c in train} & {by_id[c] for c in test})
+
+
+def test_r2_does_nothing_when_it_is_not_configured():
+    """Gate 0 runs offline on a laptop. No bucket must mean no error."""
+    from wake import r2
+
+    saved = {k: os.environ.pop(k, None)
+             for k in ("R2_ENDPOINT", "R2_ACCESS_KEY_ID",
+                       "R2_SECRET_ACCESS_KEY", "R2_BUCKET")}
+    try:
+        assert not r2.configured()
+        assert r2.push(".", "runs/x") == 0
+        assert r2.pull("runs/x", tempfile.mkdtemp()) == 0
+        assert r2.push_file(__file__, "cache/x") is False
+        assert r2.pull_file("cache/x", os.path.join(tempfile.mkdtemp(), "x")) is False
+        assert "R2 off" in r2.status()
+    finally:
+        for k, v in saved.items():
+            if v is not None:
+                os.environ[k] = v
+
+
+def test_r2_keys_keep_the_project_prefix_and_the_folder_shape():
+    """A nested local file must land at wake/<prefix>/<same nested path>."""
+    from wake import r2
+
+    sent = {}
+
+    class Stub:
+        def upload_file(self, local, bucket, key):
+            sent[key] = open(local, "rb").read()
+
+        def download_file(self, bucket, key, dest):
+            open(dest, "wb").write(sent[key])
+
+        def get_paginator(self, _):
+            class P:
+                def paginate(self, Bucket, Prefix):
+                    return [{"Contents": [
+                        {"Key": k, "Size": len(v)}
+                        for k, v in sent.items() if k.startswith(Prefix)]}]
+            return P()
+
+    for k in ("R2_ENDPOINT", "R2_ACCESS_KEY_ID", "R2_SECRET_ACCESS_KEY", "R2_BUCKET"):
+        os.environ[k] = "x"
+    real = r2._client
+    r2._client = lambda: Stub()
+    try:
+        src = tempfile.mkdtemp()
+        os.makedirs(os.path.join(src, "deep"))
+        open(os.path.join(src, "deep", "a.txt"), "w").write("hello")
+        assert r2.push(src, "runs/20261214_gate0", quiet=True) == 1
+        assert "wake/runs/20261214_gate0/deep/a.txt" in sent
+
+        back = tempfile.mkdtemp()
+        assert r2.pull("runs/20261214_gate0", back, quiet=True) == 1
+        assert open(os.path.join(back, "deep", "a.txt")).read() == "hello"
+        # a second pull skips what is already there at the same size
+        assert r2.pull("runs/20261214_gate0", back, quiet=True) == 0
+    finally:
+        r2._client = real
+        for k in ("R2_ENDPOINT", "R2_ACCESS_KEY_ID",
+                  "R2_SECRET_ACCESS_KEY", "R2_BUCKET"):
+            os.environ.pop(k, None)
+
+
+def test_feature_cache_is_written_at_the_name_it_was_given():
+    """numpy appends .npz to a name that lacks it, which broke the rename."""
+    folder = tempfile.mkdtemp()
+    path = os.path.join(folder, "emb_test_abc.npz")
+    tmp = path + ".part"
+    with open(tmp, "wb") as fh:
+        np.savez_compressed(fh, a=np.zeros(3))
+    os.replace(tmp, path)
+    assert os.path.exists(path)
+    assert np.load(path)["a"].shape == (3,)
 
 
 def e2e():

@@ -1,5 +1,6 @@
-# Gate 0 needs only tqdm. Everything else is for Gate 1.
+# Gate 0 needs only tqdm. boto3 is for R2. Everything else is for Gate 1.
 tqdm>=4.66
 numpy>=1.24
 torch>=2.1
 transformers>=4.56
+boto3>=1.34

@@ -56,6 +56,15 @@ def embed(run, comparisons, model_name, batch_size, max_len, cache_dir):
     ).hexdigest()[:10]
     path = os.path.join(cache_dir, f"emb_{slug}_{key}.npz")
 
+    # The slow part of a run. Look on R2 before computing it again on a fresh
+    # machine; does nothing when R2 is not set up.
+    from wake import r2
+
+    cache_key = f"cache/{os.path.basename(path)}"
+    if not os.path.exists(path) and r2.pull_file(cache_key, path):
+        run.log.info("embeddings pulled from r2 %s", cache_key)
+        print("  r2: reusing cached features")
+
     if os.path.exists(path):
         z = np.load(path, allow_pickle=True)
         run.log.info("embeddings loaded from cache %s", path)
@@ -91,10 +100,15 @@ def embed(run, comparisons, model_name, batch_size, max_len, cache_dir):
     v = np.concatenate(vecs, 0)
     a, b = v[0::2], v[1::2]
     tmp = path + ".part"
-    np.savez_compressed(tmp, ids=np.array(ids), a=a.astype(np.float16),
-                        b=b.astype(np.float16))
+    # Write through a file object. Given a name, numpy would append ".npz"
+    # to it and the rename below would then look for a file that is not there.
+    with open(tmp, "wb") as fh:
+        np.savez_compressed(fh, ids=np.array(ids), a=a.astype(np.float16),
+                            b=b.astype(np.float16))
     os.replace(tmp, path)
     run.log.info("embeddings cached to %s shape %s", path, a.shape)
+    if r2.push_file(path, cache_key):
+        run.log.info("embeddings pushed to r2 %s", cache_key)
     del model
     if device == "cuda":
         torch.cuda.empty_cache()

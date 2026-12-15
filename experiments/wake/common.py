@@ -28,13 +28,14 @@ except ImportError:  # tqdm is in requirements, but do not die without it
     def tqdm(it, **kw):
         return it
 
-# Where things live. The environment variables matter on Colab, where you
-# usually want the cache and the runs on Drive so they survive the session:
+# Where things live. These stay on the local disk of whatever machine is
+# running, and survive the session by being copied to R2 (see wake/r2.py).
+# Set them when the local disk is not where you want the writing to happen,
+# for example a RunPod network volume:
 #
-#   os.environ["WAKE_CACHE"] = "/content/drive/MyDrive/wake/cache"
-#   os.environ["WAKE_RUNS"]  = "/content/drive/MyDrive/wake/runs"
+#   os.environ["WAKE_CACHE"] = "/workspace/wake/cache"
+#   os.environ["WAKE_RUNS"]  = "/workspace/wake/runs"
 #
-# On a RunPod pod, point them at the network volume for the same reason.
 # These are read every time, not once at import, so a notebook can set the
 # environment variables in any cell without worrying about import order.
 _HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -189,6 +190,21 @@ class Run:
                 f"{elapsed/60:.1f},{self.config['git_sha']},{safe}\n"
             )
         self.log.info("finished status=%s summary=%s", status, summary)
+
+        # Colab and RunPod disks do not survive the session, so the run goes
+        # to R2 as soon as it is complete. Does nothing when R2 is not set up.
+        try:
+            from wake import r2
+
+            if r2.configured():
+                name = os.path.basename(self.dir)
+                r2.push(self.dir, f"runs/{name}")
+                r2._client().upload_file(
+                    index, os.environ["R2_BUCKET"], f"{r2.PREFIX}/runs/index.csv"
+                )
+        except Exception as exc:  # never lose a finished run to an upload error
+            self.log.warning("r2 upload failed: %s", exc)
+            print(f"  r2: upload failed ({exc}). Results are still on disk.")
 
 
 def _render(headers, rows):

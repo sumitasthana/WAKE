@@ -7,15 +7,18 @@ tables at the end rather than scrolling.
 experiments/
   gate0.py            does a withdrawal change the curated data?   CPU, free
   gate1.py            noise floor and positive control             GPU, ~$1
-  test_wake.py        nine checks over the parts that fail quietly
-  wake_colab.ipynb    the same two gates, as a Colab notebook
+  test_wake.py        twelve checks over the parts that fail quietly
   wake/
     curation.py       MultiPref loading and the four HelpSteer2 rules
     model.py          embeddings, the scoring head, distances, splits
     common.py         run folders, logging, progress, tables, paths
+    r2.py             persistence on Cloudflare R2
   cache/              dataset and embedding cache (not in git)
   runs/               one folder per run (not in git)
     index.csv         every run, newest last
+
+notebooks/
+  01_gates.ipynb      the same two gates, as a Colab notebook
 ```
 
 `wake/model.py` holds everything both Gate 1 and the coming Gate 2 need. If you
@@ -59,16 +62,53 @@ python gate1.py --limit 500 --seeds 3
 
 ### On Colab
 
-Open `wake_colab.ipynb` and run the cells in order. It checks the runtime,
-clones this repository, installs what Colab is missing, runs the checks, then
-runs both gates and shows the tables inline.
+Open [`notebooks/01_gates.ipynb` in Colab](https://colab.research.google.com/github/sumitasthana/WAKE/blob/main/notebooks/01_gates.ipynb)
+and run the cells in order. It checks the runtime, clones this repository,
+installs what Colab is missing, connects to R2, runs the checks, then runs both
+gates and shows the tables inline.
 
-Keep `USE_DRIVE = True` in the second cell. The dataset and the embeddings
-then live on your Drive, so the slow part of Gate 1 happens once rather than
-once per session.
+The repository is private, so Colab needs its GitHub permission granted once,
+under File, then Open notebook, then GitHub, with the private repositories box
+ticked. The clone cell asks for a GitHub token and uses `getpass`, so the token
+is hidden and is not written into the notebook.
 
-The repository is private, so the clone cell asks for a GitHub token. It uses
-`getpass`, so the token is hidden and is not written into the notebook.
+## Persistence: R2, not Drive
+
+Colab and RunPod disks are wiped when the session ends, so everything worth
+keeping goes to a Cloudflare R2 bucket, which is S3 compatible. One project
+folder holds it all:
+
+```
+wake/cache/...    encoder features, the slow part of Gate 1
+wake/runs/...     one folder per run, plus index.csv
+```
+
+This is automatic. A finished run uploads itself, and the feature cache is
+looked for on R2 before embedding and pushed up after. Nothing here is
+required: with R2 switched off the gates still run and still write to the
+local disk, they just do not survive the machine.
+
+Four variables switch it on, kept in `.env` in the repository root, which is
+gitignored:
+
+```
+R2_ENDPOINT=https://<account>.r2.cloudflarestorage.com
+R2_ACCESS_KEY_ID=...
+R2_SECRET_ACCESS_KEY=...
+R2_BUCKET=<bucket name>
+```
+
+On Colab, put the same four in the Secrets panel, the key icon in the left
+sidebar, and switch on notebook access. Never paste a credential into a
+notebook cell: it gets saved into the file.
+
+```python
+from wake import r2
+r2.load_env()      # read .env
+print(r2.status()) # says on or off, never prints a secret
+r2.pull_cache()    # get earlier features before a Gate 1 run
+r2.pull('runs', runs_dir())   # get every earlier result
+```
 
 ### Where files go
 
@@ -92,6 +132,7 @@ Any single GPU with 24 GB is more than enough. An A40 or a 4090 is fine.
 ```
 cd /workspace && git clone <this repo> WAKE && cd WAKE/experiments
 export WAKE_CACHE=/workspace/wake-cache WAKE_RUNS=/workspace/wake-runs
+cp /path/to/.env ..          # or export the four R2_ variables
 pip install -r requirements.txt
 python gate0.py 2>&1 | tee gate0.console
 python gate1.py 2>&1 | tee gate1.console

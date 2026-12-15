@@ -4,3 +4,4 @@ experiments/cache/
 __pycache__/
 *.pyc
 CLAUDE.md
+.env
