@@ -67,10 +67,9 @@ and run the cells in order. It checks the runtime, clones this repository,
 installs what Colab is missing, connects to R2, runs the checks, then runs both
 gates and shows the tables inline.
 
-The repository is private, so Colab needs its GitHub permission granted once,
-under File, then Open notebook, then GitHub, with the private repositories box
-ticked. The clone cell asks for a GitHub token and uses `getpass`, so the token
-is hidden and is not written into the notebook.
+Only the R2 cell needs credentials. Put the three R2 values in the Colab
+Secrets panel, the key icon in the left sidebar, with notebook access switched
+on, and the notebook runs top to bottom without asking you anything.
 
 ## Persistence: R2, not Drive
 
