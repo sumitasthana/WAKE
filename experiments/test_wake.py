@@ -146,6 +146,7 @@ def test_r2_does_nothing_when_it_is_not_configured():
     saved = {k: os.environ.pop(k, None)
              for k in ("R2_ENDPOINT", "R2_ACCESS_KEY_ID",
                        "R2_SECRET_ACCESS_KEY", "R2_BUCKET")}
+    r2._loaded = True  # stop configured() reading a real .env back in
     try:
         assert not r2.configured()
         assert r2.push(".", "runs/x") == 0
@@ -154,6 +155,7 @@ def test_r2_does_nothing_when_it_is_not_configured():
         assert r2.pull_file("cache/x", os.path.join(tempfile.mkdtemp(), "x")) is False
         assert "R2 off" in r2.status()
     finally:
+        r2._loaded = False
         for k, v in saved.items():
             if v is not None:
                 os.environ[k] = v
@@ -163,14 +165,35 @@ def test_r2_keys_keep_the_project_prefix_and_the_folder_shape():
     """A nested local file must land at wake/<prefix>/<same nested path>."""
     from wake import r2
 
-    sent = {}
+    sent, meta = {}, {}
+
+    class Body:
+        def __init__(self, data):
+            self.data = data
+
+        def read(self, n):
+            out, self.data = self.data[:n], self.data[n:]
+            return out
+
+        def close(self):
+            pass
 
     class Stub:
-        def upload_file(self, local, bucket, key):
-            sent[key] = open(local, "rb").read()
+        corrupt = False
+
+        def upload_file(self, local, bucket, key, ExtraArgs=None):
+            data = open(local, "rb").read()
+            sent[key] = b"wrong" if self.corrupt else data
+            meta[key] = (ExtraArgs or {}).get("Metadata", {})
 
         def download_file(self, bucket, key, dest):
             open(dest, "wb").write(sent[key])
+
+        def get_object(self, Bucket, Key):
+            return {"Body": Body(sent[Key])}
+
+        def head_object(self, Bucket, Key):
+            return {"Metadata": meta.get(Key, {})}
 
         def get_paginator(self, _):
             class P:
@@ -183,7 +206,8 @@ def test_r2_keys_keep_the_project_prefix_and_the_folder_shape():
     for k in ("R2_ENDPOINT", "R2_ACCESS_KEY_ID", "R2_SECRET_ACCESS_KEY", "R2_BUCKET"):
         os.environ[k] = "x"
     real = r2._client
-    r2._client = lambda: Stub()
+    stub = Stub()
+    r2._client = lambda: stub
     try:
         src = tempfile.mkdtemp()
         os.makedirs(os.path.join(src, "deep"))
@@ -196,6 +220,14 @@ def test_r2_keys_keep_the_project_prefix_and_the_folder_shape():
         assert open(os.path.join(back, "deep", "a.txt")).read() == "hello"
         # a second pull skips what is already there at the same size
         assert r2.pull("runs/20261214_gate0", back, quiet=True) == 0
+
+        # an upload that does not arrive whole must raise, not pass quietly
+        stub.corrupt = True
+        try:
+            r2.push(src, "runs/bad", quiet=True)
+            raise AssertionError("a corrupted upload was accepted")
+        except ValueError:
+            pass
     finally:
         r2._client = real
         for k in ("R2_ENDPOINT", "R2_ACCESS_KEY_ID",

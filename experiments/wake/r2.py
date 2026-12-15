@@ -19,6 +19,7 @@ If they are not set, every function here does nothing and says so. That is on
 purpose: Gate 0 runs offline on a laptop and must not need a bucket.
 """
 
+import hashlib
 import os
 
 PREFIX = "wake"  # the project sub-folder inside the bucket
@@ -58,8 +59,19 @@ def load_env(path=None):
     return True
 
 
+_loaded = False
+
+
 def configured():
-    """True when all four variables are set."""
+    """True when all four variables are set.
+
+    Reads .env the first time it is asked, so a plain `python gate0.py` picks
+    up the credentials without the script having to know about them.
+    """
+    global _loaded
+    if not _loaded:
+        _loaded = True
+        load_env()
     return all(os.environ.get(v) for v in _VARS)
 
 
@@ -83,13 +95,79 @@ def _files(local_dir):
             yield full, rel
 
 
+def _sha256(path):
+    digest = hashlib.sha256()
+    with open(path, "rb") as fh:
+        for chunk in iter(lambda: fh.read(1 << 20), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def _read_back(s3, bucket, key):
+    """Stream an object down and return its digest and size, without saving it."""
+    body = s3.get_object(Bucket=bucket, Key=key)["Body"]
+    digest, size = hashlib.sha256(), 0
+    try:
+        for chunk in iter(lambda: body.read(1 << 20), b""):
+            digest.update(chunk)
+            size += len(chunk)
+    finally:
+        body.close()
+    return digest.hexdigest(), size
+
+
+def _upload(s3, bucket, local_path, key):
+    """Upload one file and read it back to prove it arrived whole.
+
+    A half-written results file is worse than no file, because you find out
+    months later when the number in the paper cannot be traced. The hash is
+    stored with the object so a later download can check itself too.
+
+    botocore retries sending a request, but not a response body that dies part
+    way through, so the read back is retried here. Reading changes nothing, so
+    repeating it is always safe.
+    """
+    digest = _sha256(local_path)
+    size = os.path.getsize(local_path)
+    s3.upload_file(local_path, bucket, key, ExtraArgs={"Metadata": {"sha256": digest}})
+    for attempt in range(3):
+        try:
+            got_digest, got_size = _read_back(s3, bucket, key)
+            break
+        except Exception:
+            if attempt == 2:
+                raise
+    if got_size != size or got_digest != digest:
+        raise ValueError(f"r2 upload did not arrive whole: {key}")
+    return digest
+
+
+def _download(s3, bucket, key, dest):
+    """Download to a temporary name, check the hash, then move it into place.
+
+    Checking only happens when the object carries a sha256, which everything
+    written by _upload does. Writing to a temporary name first means an
+    interrupted download never looks like a finished file.
+    """
+    want = s3.head_object(Bucket=bucket, Key=key).get("Metadata", {}).get("sha256")
+    tmp = dest + ".part"
+    try:
+        s3.download_file(bucket, key, tmp)
+        if want and _sha256(tmp) != want:
+            raise ValueError(f"r2 download did not arrive whole: {key}")
+        os.replace(tmp, dest)
+    finally:
+        if os.path.exists(tmp):
+            os.remove(tmp)
+
+
 def push(local_dir, key_prefix, quiet=False):
     """Copy a local folder up to wake/<key_prefix>/. Returns the file count."""
     if not configured() or not os.path.isdir(local_dir):
         return 0
     s3, bucket, n = _client(), os.environ["R2_BUCKET"], 0
     for full, rel in _files(local_dir):
-        s3.upload_file(full, bucket, f"{PREFIX}/{key_prefix}/{rel}")
+        _upload(s3, bucket, full, f"{PREFIX}/{key_prefix}/{rel}")
         n += 1
     if n and not quiet:
         print(f"  r2: pushed {n} file(s) to {PREFIX}/{key_prefix}/")
@@ -118,7 +196,7 @@ def pull(key_prefix, local_dir, quiet=False):
             if os.path.exists(dest) and os.path.getsize(dest) == obj["Size"]:
                 continue
             os.makedirs(os.path.dirname(dest), exist_ok=True)
-            s3.download_file(bucket, obj["Key"], dest)
+            _download(s3, bucket, obj["Key"], dest)
             n += 1
     if n and not quiet:
         print(f"  r2: pulled {n} file(s) from {PREFIX}/{key_prefix}/")
@@ -129,7 +207,7 @@ def push_file(local_path, key):
     """Copy one local file up to wake/<key>. True when it happened."""
     if not configured() or not os.path.exists(local_path):
         return False
-    _client().upload_file(local_path, os.environ["R2_BUCKET"], f"{PREFIX}/{key}")
+    _upload(_client(), os.environ["R2_BUCKET"], local_path, f"{PREFIX}/{key}")
     return True
 
 
@@ -141,8 +219,8 @@ def pull_file(key, local_path):
     if not configured():
         return False
     try:
-        os.makedirs(os.path.dirname(local_path), exist_ok=True)
-        _client().download_file(os.environ["R2_BUCKET"], f"{PREFIX}/{key}", local_path)
+        os.makedirs(os.path.dirname(local_path) or ".", exist_ok=True)
+        _download(_client(), os.environ["R2_BUCKET"], f"{PREFIX}/{key}", local_path)
         return True
     except Exception:
         return False

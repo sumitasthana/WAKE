@@ -83,10 +83,20 @@ wake/cache/...    encoder features, the slow part of Gate 1
 wake/runs/...     one folder per run, plus index.csv
 ```
 
+The bucket is `uncle-experiments`, shared with the hypernetwork project, which
+writes under `uncle/`. The two never touch each other's files.
+
 This is automatic. A finished run uploads itself, and the feature cache is
 looked for on R2 before embedding and pushed up after. Nothing here is
 required: with R2 switched off the gates still run and still write to the
 local disk, they just do not survive the machine.
+
+Every upload is read back and checked against its SHA-256 before it counts as
+done, and the hash is stored with the object so a later download checks itself
+too. A half-written results file is worse than no file: you find out months
+later, when a number in the paper cannot be traced. The read back is retried,
+because botocore retries sending a request but not a response body that dies
+part way through.
 
 Four variables switch it on, kept in `.env` in the repository root, which is
 gitignored:
@@ -95,7 +105,7 @@ gitignored:
 R2_ENDPOINT=https://<account>.r2.cloudflarestorage.com
 R2_ACCESS_KEY_ID=...
 R2_SECRET_ACCESS_KEY=...
-R2_BUCKET=<bucket name>
+R2_BUCKET=uncle-experiments
 ```
 
 On Colab, put the same four in the Secrets panel, the key icon in the left
@@ -104,8 +114,7 @@ notebook cell: it gets saved into the file.
 
 ```python
 from wake import r2
-r2.load_env()      # read .env
-print(r2.status()) # says on or off, never prints a secret
+print(r2.status()) # says on or off, never prints a secret; reads .env itself
 r2.pull_cache()    # get earlier features before a Gate 1 run
 r2.pull('runs', runs_dir())   # get every earlier result
 ```

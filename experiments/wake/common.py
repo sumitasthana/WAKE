@@ -199,9 +199,7 @@ class Run:
             if r2.configured():
                 name = os.path.basename(self.dir)
                 r2.push(self.dir, f"runs/{name}")
-                r2._client().upload_file(
-                    index, os.environ["R2_BUCKET"], f"{r2.PREFIX}/runs/index.csv"
-                )
+                r2.push_file(index, "runs/index.csv")
         except Exception as exc:  # never lose a finished run to an upload error
             self.log.warning("r2 upload failed: %s", exc)
             print(f"  r2: upload failed ({exc}). Results are still on disk.")
