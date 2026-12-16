@@ -26,6 +26,7 @@ import numpy as np
 
 from wake import curation as cu
 from wake import model as M
+from wake import common as cm
 from wake.common import Run, cache_dir
 
 CTRL = "ctrl_prefers_longer"
@@ -132,26 +133,45 @@ def main(argv=None):
     }
     ctrl_noise = M.mean_distance(ms["with control"])
 
+    # Every number below carries a 95% interval from resampling the held-out
+    # comparisons. Without one there is no way to tell 1.4x from 1.0x.
+    conf = M.confidence(ms["with control"],
+                        {n: ms[n] for n in ("control removed", "placebo removed")},
+                        seed=a.seed)
+
     rows, units = [], {}
     for name in ("control removed", "placebo removed"):
         d = M.mean_distance(ms["with control"], ms[name])
-        units[name] = d["flip_rate"] / max(ctrl_noise["flip_rate"], 1e-9)
+        units[name] = conf[name]["units"][0]
         rows.append([
             name,
-            f"{d['flip_rate']:.4f}",
-            f"{units[name]:.1f}x",
+            cm.pm(conf[name]["effect"], 4),
+            cm.pm(conf[name]["units"], 2) + "x",
             f"{d['margin_shift']:.4f}",
             f"{d['margin_shift'] / max(ctrl_noise['margin_shift'], 1e-9):.1f}x",
         ])
+
+    gap = conf["differences"]["control removed minus placebo removed"]
+    beats = gap[1] > 0  # the whole interval sits above zero
 
     run.table(
         "Positive control, paired by seed against the with-control model",
         ["condition", "flip rate", "in noise units", "margin shift", "in noise units"],
         rows,
-        note=f"Noise here is the spread within the with-control condition "
-             f"(flip {ctrl_noise['flip_rate']:.4f}). The planted contributor sits on "
-             f"{touched} comparisons; the placebo is a real contributor with "
-             f"{vol[real]} annotations.",
+        note=f"Square brackets hold the 95% interval from 2000 resamples of the "
+             f"{len(test_cids)} held-out comparisons. Noise is the spread within "
+             f"the with-control condition, {cm.pm(conf['noise'], 4)}. The planted "
+             f"contributor sits on {touched} comparisons; the placebo is a real "
+             f"contributor with {vol[real]} annotations.",
+    )
+
+    run.table(
+        "Is the control really ahead of the placebo?",
+        ["quantity", "value"],
+        [["control minus placebo, in noise units", cm.pm(gap, 2) + "x"],
+         ["interval excludes zero", "yes" if beats else "no"]],
+        note="If the interval covers zero, the two are not distinguishable on "
+             "this held-out set, whatever the averages say.",
     )
 
     bias = {n: float(np.mean([length_bias(m, comparisons, test_cids) for m in v]))
@@ -167,11 +187,11 @@ def main(argv=None):
     checks = [
         ["head learns something", f">= {MIN_ACCURACY}", f"{acc:.4f}",
          "pass" if acc >= MIN_ACCURACY else "fail"],
-        ["control above the noise floor", f">= {MIN_CONTROL_UNITS}x", f"{ctrl_units:.1f}x",
+        ["control above the noise floor", f">= {MIN_CONTROL_UNITS}x",
+         cm.pm(conf["control removed"]["units"], 2) + "x",
          "pass" if ctrl_units >= MIN_CONTROL_UNITS else "fail"],
-        ["control beats its own placebo", "larger",
-         f"{ctrl_units:.1f}x vs {units['placebo removed']:.1f}x",
-         "pass" if ctrl_units > units["placebo removed"] else "fail"],
+        ["control beats its own placebo", "interval above 0",
+         cm.pm(gap, 2) + "x", "pass" if beats else "fail"],
     ]
     status = "PASS" if all(c[3] == "pass" for c in checks) else "FAIL"
     run.table("Gate 1 decision", ["criterion", "required", "observed", "result"], checks)

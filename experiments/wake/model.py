@@ -221,6 +221,79 @@ def mean_distance(list1, list2=None):
     return {k: float(np.mean([p[k] for p in pairs])) for k in pairs[0]}
 
 
+# ------------------------------------------------- how sure are we of that?
+
+def _disagree(list1, list2=None):
+    """One row per model pair, one column per held-out comparison, True where
+    the two models disagree about which answer wins.
+
+    With one list it is every pair inside it, which is seed noise. With two,
+    it is seed i against seed i, which is the effect of the data change with
+    the random start held fixed.
+    """
+    if list2 is None:
+        return np.array([np.sign(list1[i]) != np.sign(list1[j])
+                         for i in range(len(list1))
+                         for j in range(i + 1, len(list1))])
+    return np.array([np.sign(a) != np.sign(b) for a, b in zip(list1, list2)])
+
+
+def confidence(noise_ms, effect_pairs, draws=2000, seed=0, alpha=0.05):
+    """Noise, effect and their ratio, each with a 95% confidence interval.
+
+    The interval answers one question: if we had drawn a different held-out
+    set from the same pool, how different would the answer be? It is found by
+    resampling the held-out comparisons with repeats allowed, recomputing
+    everything on that resample, and reading the middle 95%.
+
+    The ratio is recomputed inside each resample, never divided afterwards.
+    Dividing two separate intervals gives a wrong and usually narrow answer,
+    because the top and the bottom move together.
+
+    `noise_ms` is one list of models trained on identical data. `effect_pairs`
+    maps a name to a second list, matched to it seed by seed. Also returns,
+    for every pair of names, the interval on the difference between their
+    ratios, computed on the same resamples: if that interval excludes zero,
+    one really is bigger than the other.
+    """
+    within = _disagree(noise_ms)
+    between = {k: _disagree(noise_ms, v) for k, v in effect_pairs.items()}
+    n = within.shape[1]
+    rng = np.random.default_rng(seed)
+
+    def stats(cols):
+        noise = float(within[:, cols].mean())
+        out = {"noise": noise}
+        for k, arr in between.items():
+            eff = float(arr[:, cols].mean())
+            out[k] = (eff, eff / max(noise, 1e-9))
+        return out
+
+    whole = stats(np.arange(n))
+    sampled = [stats(rng.integers(0, n, n)) for _ in range(draws)]
+
+    def band(values):
+        values = sorted(values)
+        return (values[int(draws * alpha / 2)],
+                values[min(draws - 1, int(draws * (1 - alpha / 2)))])
+
+    result = {"noise": (whole["noise"],) + band([s["noise"] for s in sampled])}
+    for k in between:
+        result[k] = {
+            "effect": (whole[k][0],) + band([s[k][0] for s in sampled]),
+            "units": (whole[k][1],) + band([s[k][1] for s in sampled]),
+        }
+    names = list(between)
+    result["differences"] = {}
+    for i in range(len(names)):
+        for j in range(i + 1, len(names)):
+            a, b = names[i], names[j]
+            gap = whole[a][1] - whole[b][1]
+            result["differences"][f"{a} minus {b}"] = (
+                (gap,) + band([s[a][1] - s[b][1] for s in sampled]))
+    return result
+
+
 def accuracy(ms, y_true):
     """Held-out accuracy, averaged over seeds."""
     return float(np.mean([np.mean((np.sign(m) > 0) == (y_true > 0.5)) for m in ms]))

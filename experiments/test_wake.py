@@ -268,6 +268,42 @@ def test_infinite_features_stop_the_run():
     assert np.sign(np.nan) != np.sign(np.nan)
 
 
+def test_interval_narrows_with_more_data_and_is_absent_when_tiny():
+    from wake.common import mean_ci, pm
+
+    rng = np.random.default_rng(0)
+    wide = mean_ci(rng.normal(10, 3, 20).tolist())
+    narrow = mean_ci(rng.normal(10, 3, 500).tolist())
+    assert (wide[2] - wide[1]) > (narrow[2] - narrow[1])
+    assert wide[1] < 10 < wide[2]
+
+    # Two numbers cannot support an interval, so none is invented.
+    point, lo, hi = mean_ci([4.0, 6.0])
+    assert point == 5.0 and lo is None and hi is None
+    assert pm((5.0, None, None)) == "5.0"
+
+
+def test_the_ratio_interval_is_built_from_joint_resamples():
+    """Dividing two separate intervals is wrong: top and bottom move together."""
+    rng = np.random.default_rng(1)
+    n = 400
+    # Four models on identical data, then four with a real shift applied.
+    base = [rng.normal(0, 1, n) for _ in range(4)]
+    moved = [m + 0.8 for m in base]
+    out = M.confidence(base, {"moved": moved, "same": [m.copy() for m in base]},
+                       draws=200)
+
+    noise_point, noise_lo, noise_hi = out["noise"]
+    assert noise_lo < noise_point < noise_hi
+
+    # An identical condition must sit at zero effect; a shifted one above it.
+    assert out["same"]["effect"][0] == 0.0
+    assert out["moved"]["units"][0] > out["same"]["units"][0]
+
+    gap = out["differences"]["moved minus same"]
+    assert gap[1] > 0, "a real shift should be clear of an identical condition"
+
+
 def e2e():
     """Run Gate 1 end to end with fake features, so no encoder is needed.
 

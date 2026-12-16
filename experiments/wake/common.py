@@ -17,6 +17,7 @@ import json
 import logging
 import os
 import platform
+import random
 import subprocess
 import sys
 import time
@@ -203,6 +204,42 @@ class Run:
         except Exception as exc:  # never lose a finished run to an upload error
             self.log.warning("r2 upload failed: %s", exc)
             print(f"  r2: upload failed ({exc}). Results are still on disk.")
+
+
+def mean_ci(values, alpha=0.05, draws=2000, seed=0):
+    """Average of a list, with a 95% confidence interval around it.
+
+    The interval says where the true average would fall if we repeated the
+    whole thing. It is found by the bootstrap: draw a new sample of the same
+    size from these numbers, with repeats allowed, take its average, do that
+    a few thousand times, and read off the middle 95% of those averages.
+
+    Pure Python on purpose, because Gate 0 runs with no other libraries.
+    Returns (mean, low, high); low and high are None for fewer than 3 values,
+    where an interval would be made up rather than measured.
+    """
+    values = list(values)
+    n = len(values)
+    if n == 0:
+        return (float("nan"), None, None)
+    point = sum(values) / n
+    if n < 3:
+        return (point, None, None)
+    rng = random.Random(seed)
+    means = sorted(
+        sum(values[rng.randrange(n)] for _ in range(n)) / n for _ in range(draws)
+    )
+    lo = means[int(draws * alpha / 2)]
+    hi = means[min(draws - 1, int(draws * (1 - alpha / 2)))]
+    return (point, lo, hi)
+
+
+def pm(mean_low_high, places=1):
+    """Format (mean, low, high) as "12.3 [10.1, 14.5]" for a table cell."""
+    point, lo, hi = mean_low_high
+    if lo is None:
+        return f"{point:.{places}f}"
+    return f"{point:.{places}f} [{lo:.{places}f}, {hi:.{places}f}]"
 
 
 def _render(headers, rows):

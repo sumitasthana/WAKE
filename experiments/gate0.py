@@ -26,7 +26,7 @@ import argparse
 import random
 
 from wake import curation as cu
-from wake.common import Run, cache_dir
+from wake.common import Run, cache_dir, mean_ci, pm
 
 
 def baseline_stats(comparisons, drop_fraction):
@@ -171,16 +171,20 @@ def main(argv=None):
         acc = []
         for _ in run.progress(range(a.group_draws), f"groups of {size}"):
             acc.append(compare(baseline, comparisons, rng.sample(pool, size)))
-        mean = lambda k: sum(d[k] for d in acc) / len(acc)
-        group_rows.append([size, round(mean("differing"), 1), round(mean("differing_pct"), 3),
-                           round(mean("ghosts"), 1), round(mean("trust_changed"), 1)])
+        # Each size is an average over random draws, so it needs an interval.
+        # A single contributor's row does not: that one is counted, not sampled.
+        cell = lambda k, p=1: pm(mean_ci([d[k] for d in acc], seed=size), p)
+        group_rows.append([size, cell("differing"), cell("differing_pct", 3),
+                           cell("ghosts"), cell("trust_changed")])
     if group_rows:
         run.table(
             "Group withdrawal, averaged over draws",
             ["contributors", "differing", "% of set", "ghosts", "trust flips"],
             group_rows,
             note=f"{a.group_draws} random draws per size, from the {len(pool)} "
-                 "highest-volume contributors.",
+                 "highest-volume contributors. Square brackets hold the 95% "
+                 "interval over those draws: a different set of contributors "
+                 "leaving would land somewhere in there.",
         )
 
     # Gate decision.
