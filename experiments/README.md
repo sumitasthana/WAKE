@@ -7,7 +7,8 @@ tables at the end rather than scrolling.
 experiments/
   gate0.py            does a withdrawal change the curated data?   CPU, free
   gate1.py            noise floor and positive control             GPU, ~$1
-  test_wake.py        twelve checks over the parts that fail quietly
+  test_wake.py        thirteen checks over the parts that fail quietly
+  noise_probe.py      why Gate 1's noise floor is what it is
   wake/
     curation.py       MultiPref loading and the four HelpSteer2 rules
     model.py          embeddings, the scoring head, distances, splits
@@ -226,15 +227,34 @@ reported ~50%, and 2.6% of samples dropped against their ~10%. Lower on both,
 consistent with MultiPref agreeing more and with our replay recruiting one
 spare where HelpSteer2 recruits two.
 
-**Gate 1's first real run was void, not a failure.** Six feature rows out of
-10,461 held an infinity, because the mean pooling summed float16 values past
-65504 in one dimension Qwen keeps very large. Centring then made that whole
-column nan, every margin nan, and every seed comparison count as a flip. The
-run printed a flip rate of exactly 1.0 and an accuracy of 0.72, which was only
-the share of the commoner label. It looked like a clean failure.
+**Gate 1 fails.** On the full dataset, 10 seeds and 2,030 held-out
+comparisons: accuracy 0.663, the planted contributor at 1.4x the noise floor
+against a bar of 3.0x. It does beat its own placebo, 1.4x against 1.1x, so the
+channel detects the right thing. It is not close to strong enough.
 
-Pooling now runs in float32 and the features are checked before use, so this
-stops the run instead of producing a number. Gate 1 has to be run again.
+The bar stays where it is. `noise_probe.py` records what was ruled out: it is
+not undertraining, not a missing regulariser, and the one reading that crossed
+the bar, 3.1x on the comparisons the model is surest about, came from choosing
+those comparisons with the models being compared. Choosing them with models
+that never saw the control gives 1.6x, and the placebo stays flat, which is
+how you can tell the difference between removing noise and manufacturing a
+ratio.
+
+The number that should decide what happens next is the size of the
+intervention. The planted contributor sits on 3,076 of 10,461 comparisons,
+29% of the set, with every one of those labels forced to prefer the longer
+answer. That is far larger than any real withdrawal, and it moves the model
+by 1.4x its own seed noise. A real single-contributor withdrawal changes 5%
+to 15% of the set, so the model-level effect would sit well inside the noise.
+Gate 2 as designed cannot work on this measurement.
+
+**An earlier Gate 1 run was void rather than failing.** Six feature rows out
+of 10,461 held an infinity, because the mean pooling summed float16 values
+past 65504 in one dimension Qwen keeps very large. Centring made that column
+nan, every margin nan, and every seed comparison count as a flip, so the run
+reported a flip rate of exactly 1.0 and an accuracy of 0.72 that was only the
+share of the commoner label. Pooling now runs in float32 and the features are
+checked before use.
 
 ## What the smoke tests showed
 
